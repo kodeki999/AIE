@@ -764,10 +764,6 @@ def megatest():
     print("=" * 60)
 
 
-# ___________________________
-# impostami dei test automatici per diversi valori delle seguenti variabili: lr, d, l2, nuerons samples (numero di dati fa da 100 a 500 campioni) ed epochs.
-# Fammi 10 valori per variabile scrivimi, ti tutte quante conserva i grafici che stampo attualemente, fammi una tabella excell con pandas che posso consultare e fammi un grafico di covarinaza delle variabili rispetto alla accuracye e alla loss
-
 n_classes = 3
 
 x, y = spiral_data(samples=411, classes=n_classes)

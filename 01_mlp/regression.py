@@ -9,7 +9,7 @@ nnfs.init()
 def create_data(samples=1000):
     X = np.random.uniform(-10, 10, (samples, 1))
 
-    y = np.sin(X * 0.5) * 4 + np.arctan(X * 9) * 8 
+    y = (np.sin(X * 0.5) * 4 + np.arctan(X * 9) * 8 ) * (X > 0)
 
     return X, y
 
@@ -19,7 +19,7 @@ def init_nn():
     x, y = create_data()
 
     n_input = x.shape[1]
-    n_neurons = 64
+    n_neurons = 128
 
     layer1 = netty.Layer_Dense(n_input, n_neurons)
     relu1 = netty.Activation_ReLU()
@@ -30,7 +30,7 @@ def init_nn():
 
     lin_activation = netty.Activation_Linear()
     loss_fun = netty.Loss_MeanSquaredError()
-    optimazier = netty.Optimizer_Adam(learning_rate=0.0001)
+    optimazier = netty.Optimizer_Adam(learning_rate=0.001)
     accuracy_precision = np.std(y) / 250
 
     return x, y, layer1, layer2, layer3, relu1, relu2, lin_activation, loss_fun, optimazier, accuracy_precision
@@ -125,11 +125,11 @@ def plot_train(dense1, activation1, dense2, activation2, dense3, activation3, x,
 
 x, y, layer1, layer2, layer3, relu1, relu2, lin_activation, loss_fun, optimazier, accuracy_precision = init_nn()
 
-
+print(layer1.__class__.__name__)
 loss_history = []
 accuracy_history = []
 
-layer1, relu1, layer2, relu2, layer3, lin_act = training(x, y, 20000, optimazier, relu1, relu2, lin_activation, loss_fun, accuracy_precision, loss_history, accuracy_history, layer1 = layer1, layer2 = layer2, layer3 = layer3)
+layer1, relu1, layer2, relu2, layer3, lin_act = training(x, y, 2, optimazier, relu1, relu2, lin_activation, loss_fun, accuracy_precision, loss_history, accuracy_history, layer1 = layer1, layer2 = layer2, layer3 = layer3)
 
 
-plot_train(layer1, relu1, layer2, relu2, layer3, lin_act, x, y)
+# plot_train(layer1, relu1, layer2, relu2, layer3, lin_act, x, y)

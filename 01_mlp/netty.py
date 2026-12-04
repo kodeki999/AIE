@@ -1,11 +1,16 @@
 import numpy as np
 
+class Layer_Input:
+    # Forward pass
+
+    def forward(self, inputs, training):
+        self.output = inputs
 
 class Layer_Dense:
     def __init__(self, n_input, n_neurons,
         weight_regularizer_l1=0, weight_regularizer_l2=0,
-        bias_regularizer_l1=0, bias_regularizer_l2=0):
-        self.weights = 0.01 * np.random.randn(n_input, n_neurons)
+        bias_regularizer_l1=0, bias_regularizer_l2=0, weights_f_init = 0.01):
+        self.weights = weights_f_init  * np.random.randn(n_input, n_neurons)
         self.biases = np.zeros((1, n_neurons))
 
         self.weight_regularizer_l1 = weight_regularizer_l1
@@ -13,9 +18,10 @@ class Layer_Dense:
         self.bias_regularizer_l1 = bias_regularizer_l1
         self.bias_regularizer_l2 = bias_regularizer_l2
 
-    def forward(self, inputs):
+    def forward(self, inputs, training):
         self.inputs = inputs
         self.output = np.dot(inputs, self.weights) + self.biases
+   
 
     def backward(self, dvalues):
         self.dweights = np.dot(self.inputs.T, dvalues)
@@ -47,10 +53,12 @@ class Layer_Dense:
         # Gradient on values
         self.dinputs = np.dot(dvalues, self.weights.T)
 
+   
+
 
 class Activation_ReLU:
 
-    def forward(self, inputs):
+    def forward(self, inputs, training):
         self.inputs = inputs
         self.output = np.maximum(0, inputs)
 
@@ -58,10 +66,13 @@ class Activation_ReLU:
         self.dinputs = dvalues.copy()
         self.dinputs[self.inputs <= 0] = 0
 
+    def prediction(self, output):
+        return output
+
 
 class Activation_Softmax:
     
-    def forward(self, inputs):
+    def forward(self, inputs, training):
 
         exp_values = np.exp(inputs - np.max(inputs, axis=1, keepdims=True))
         probabilities = exp_values / np.sum(exp_values, axis=1, keepdims=True)
@@ -75,44 +86,56 @@ class Activation_Softmax:
             jacobian_matrix = np.diagflat(single_output) - np.dot(single_output, single_output.T)
             self.dinputs[index] = np.dot(jacobian_matrix, single_dvalues)
 
+    def prediction(self, output):
+        return np.argmax(output, axis=1)
+
 
 class Loss():
-    def calculate(self, output, y):
-        samples_losses = self.forward(output, y)
-        data_loss = np.mean(samples_losses)
-        return data_loss
 
-    def regularization_loss(self, layer):
+    def remember_trainable_layers(self, trainable_layers):
+        self.trainable_layers = trainable_layers
+    
+    def calculate(self, output, y):
+        # Calculate sample losses
+        sample_losses = self.forward(output, y)
+        # Calculate mean loss
+        data_loss = np.mean(sample_losses)
+        # Return the data and regularization losses
+        return data_loss, self.regularization_loss()
+
+    
+    def regularization_loss(self):
+    
         # 0 by default
         regularization_loss = 0
         # L1 regularization - weights
         # calculate only when factor greater than 0
 
-
-        if layer.weight_regularizer_l1 > 0:
-            regularization_loss += layer.weight_regularizer_l1 * \
-            np.sum(np.abs(layer.weights))
-
-
-        # L2 regularization - weights
-        if layer.weight_regularizer_l2 > 0:
-            regularization_loss += layer.weight_regularizer_l2 * \
-            np.sum(layer.weights *
-            layer.weights)
+        for layer in self.trainable_layers:
+            if layer.weight_regularizer_l1 > 0:
+                regularization_loss += layer.weight_regularizer_l1 * \
+                np.sum(np.abs(layer.weights))
 
 
-        # L1 regularization - biases
-        # calculate only when factor greater than 0
-        if layer.bias_regularizer_l1 > 0:
-            regularization_loss += layer.bias_regularizer_l1 * \
-            np.sum(np.abs(layer.biases))
+            # L2 regularization - weights
+            if layer.weight_regularizer_l2 > 0:
+                regularization_loss += layer.weight_regularizer_l2 * \
+                np.sum(layer.weights *
+                layer.weights)
 
 
-        # L2 regularization - biases
-        if layer.bias_regularizer_l2 > 0:
-            regularization_loss += layer.bias_regularizer_l2 * \
-            np.sum(layer.biases *
-            layer.biases)
+            # L1 regularization - biases
+            # calculate only when factor greater than 0
+            if layer.bias_regularizer_l1 > 0:
+                regularization_loss += layer.bias_regularizer_l1 * \
+                np.sum(np.abs(layer.biases))
+
+
+            # L2 regularization - biases
+            if layer.bias_regularizer_l2 > 0:
+                regularization_loss += layer.bias_regularizer_l2 * \
+                np.sum(layer.biases *
+                layer.biases)
 
 
         return regularization_loss
@@ -394,9 +417,14 @@ class Layer_Dropout:
         
         self.rate = 1-rate
 
-    def forward(self, inputs):
+    def forward(self, inputs, training):
+
+
 
         self.inputs = inputs
+        if not training:
+            self.output = inputs.copy()
+            return
         self.binary_mask = np.random.binomial(1, self.rate, size=inputs.shape) / self.rate
 
         self.output = inputs * self.binary_mask
@@ -405,12 +433,15 @@ class Layer_Dropout:
         self.dinputs = dvalues * self.binary_mask
 
 class Activation_Sigmoid():
-    def forward(self, inputs):
+    def forward(self, inputs, training):
         self.inputs = inputs
         self.output = 1/(1+np.exp(-inputs))
 
     def backward(self, dvalues):
         self.dinputs = dvalues * (1-self.output) * self.output
+
+    def prediction(self, output):
+        return (output > 0.5) * 1
 
 # Binary cross-entropy loss
 class Loss_BinaryCrossentropy(Loss):
@@ -454,7 +485,7 @@ class Loss_BinaryCrossentropy(Loss):
 # Linear activation
 class Activation_Linear:
     # Forward pass
-    def forward(self, inputs):
+    def forward(self, inputs, training):
         # Just remember values
         self.inputs = inputs
         self.output = inputs
@@ -463,6 +494,9 @@ class Activation_Linear:
     def backward(self, dvalues):
         # derivative is 1, 1 * dvalues
         self.dinputs = dvalues.copy()
+
+    def prediction(self, output):
+        return output
 
 # Mean Squared Error loss
 class Loss_MeanSquaredError(Loss): # L2 loss
@@ -506,3 +540,50 @@ class Loss_MeanAbsoluteError(Loss): # L1 loss
         self.dinputs = np.sign(y_true - dvalues) / outputs
         # Normalize gradient
         self.dinputs = self.dinputs / samples
+
+
+# Common accuracy class
+class Accuracy:
+    
+    # Calculates an accuracy
+    # given predictions and ground truth values
+    
+    def calculate(self, predictions, y):
+        # Get comparison results
+        comparisons = self.compare(predictions, y)
+        
+        # Calculate an accuracy
+        accuracy = np.mean(comparisons)
+        
+        # Return accuracy
+        return accuracy 
+
+
+# Accuracy calculation for regression model
+class Accuracy_Regression(Accuracy):
+    def __init__(self):
+        # Create precision property
+        self.precision = None
+        # Calculates precision value
+        # based on passed-in ground truth
+    
+    def init(self, y, reinit=False):
+        if self.precision is None or reinit:
+            self.precision = np.std(y) / 250
+
+    # Compares predictions to the ground truth values
+    def compare(self, predictions, y):
+        return np.absolute(predictions - y) < self.precision    
+
+class Accuracy_Categorical(Accuracy):
+    def __init__(self, *, binary):
+        # Binary mode?
+        self.binary = binary
+
+    def init(self, y):
+        pass
+        # Compares predictions to the ground truth values
+    def compare(self, predictions, y):
+        if not self.binary and len(y.shape) == 2:
+            y = np.argmax(y, axis=  1)
+        return predictions == y
