@@ -9,4 +9,5 @@ __pycache__/
 *.jpeg
 *.zip
 01_mlp/grid_search_results/
+01_mlp/generation/
 data_processing/fashion_mnist_images/
