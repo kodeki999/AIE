@@ -1,5 +1,8 @@
 import netty
 import numpy as np
+import pickle
+import copy
+
 class Model:
 
     def __init__(self):
@@ -8,10 +11,13 @@ class Model:
     def add(self, layer):
         self.layers.append(layer)
 
-    def set(self, *, loss, optimizer, accuracy):
-        self.loss = loss
-        self.optimizer = optimizer
-        self.accuracy = accuracy
+    def set(self, *, loss=None, optimizer=None, accuracy=None):
+        if loss is not None:
+            self.loss = loss
+        if optimizer is not None:
+            self.optimizer = optimizer
+        if accuracy is not None:
+            self.accuracy = accuracy
 
     def finalize(self):
         # Create and set the input layer
@@ -45,7 +51,10 @@ class Model:
             if hasattr(self.layers[i], 'weights'):
                 self.trainable_layers.append(self.layers[i])
 
-        self.loss.remember_trainable_layers(self.trainable_layers)
+        if self.loss is not None:
+            self.loss.remember_trainable_layers(self.trainable_layers)
+
+
         if isinstance(self.layers[-1], netty.Activation_Softmax) and \
         isinstance(self.loss, netty.Loss_CategoricalCrossentropy):
             # Create an object of combined activation
@@ -79,73 +88,273 @@ class Model:
         for layer in reversed(self.layers):
             layer.backward(layer.next.dinputs)
 
-    def train(self,  x, y, *,early_stop = False,  early_stop_precision = 0.001, early_stop_rate_update=5, epochs=1, print_every = 1, validation_data = None, validation_every = 1):
+    def _calculate_steps(self, batch_size, dataset_size):
+        steps = dataset_size // batch_size
+        if dataset_size % batch_size != 0:
+            steps += 1 
+        return steps
 
-        self.accuracy.init(y)
-        if early_stop:
-            last_val_loss = 2
-            strike = 0
+    def _batching(self, batch_size, step, x, y):
 
-        for epoch in range(1, epochs+1):
-            # Perform the forward pass
-            output = self.forward(x, training=True)
-            # Calculate loss
-            data_loss, regularization_loss = \
-            self.loss.calculate(output, y)
-            loss = data_loss + regularization_loss
-            # Get predictions and calculate an accuracy
+        if batch_size is None:
+            batch_x = x
+            batch_y = y
+        else:
+            batch_size = int(batch_size)
+            step = int(step)
+
+            if batch_size <= 0:
+                raise ValueError("batch_size deve essere maggiore di zero")
+
+            first_idx = step * batch_size
+            last_idx = min((step + 1) * batch_size, len(x))
+
+            batch_x = x[first_idx:last_idx]
+            batch_y = y[first_idx:last_idx]
+
+        return batch_x, batch_y
+
+    def get_parameters(self):
+        parameters = []
+
+        for layer in self.trainable_layers:
+            parameters.append(layer.get_parameters())
+
+        return parameters
+
+    def set_parameters(self, parameters):
+        for parameter, layer in zip(parameters, self.trainable_layers):
+            layer.set_parameters(*parameter)
+
+    def evaluate(self, x_val, y_val, *, batch_size = None):
+
+        validation_steps = 1
+
+        if batch_size is not None:
+            validation_steps = self._calculate_steps(
+                batch_size, len(x_val)
+            )
+        
+        self.loss.new_pass()
+        self.accuracy.new_pass()
+        for step in range(validation_steps):
+            batch_val_x, batch_val_y = self._batching(
+                batch_size, step, x_val, y_val
+            )
+            # Forward pass (no dropout / training updates)
+            output = self.forward(
+                batch_val_x,
+                training=False
+            )
+            # Calculate validation loss
+            self.loss.calculate(output, batch_val_y)
+            # Predictions and accuracy
             predictions = self.output_layer_activation.prediction(
-            output)
-            accuracy = self.accuracy.calculate(predictions, y)
+                output
+            )
+            self.accuracy.calculate(
+                predictions,
+                batch_val_y
+            )
+        # Accumulated validation metrics
+        validation_loss = self.loss.calculate_accumulated()
+        validation_accuracy = self.accuracy.calculate_accumulated()
+        return validation_loss, validation_accuracy
+
+    def predict(self, x, *, batch_size = None):
+
+        steps = 1
+
+        if batch_size is not None:
+            steps = self._calculate_steps(
+                batch_size, len(x)
+            )
+
+        output = []
+
+        for step in range(steps):
+            if batch_size is None:
+                batch_x = x
+            else:
+                first_idx = step*batch_size
+                last_idx = (step+1) * batch_size
+                batch_x = x[first_idx:last_idx]
+            
+            # Forward pass (no dropout / training updates)
+            output.append(self.forward(
+                batch_x,
+                training=False
+            ))
+
+        return output
+
+    def train(self, x, y, *,
+              early_stop=False,
+              batch_size=None,
+              early_stop_precision=0.001,
+              early_stop_rate_update=5,
+              epochs=1,
+              print_every=1,
+              validation_data=None,
+              validation_every=1):
+
+        # Number of training steps
+        train_steps = 1
+        validation_steps = 1
 
 
 
-            self.backward(output, y)
-            self.optimizer.pre_update_params()
-            for layer in self.trainable_layers:
-                self.optimizer.update_params(layer)
-            self.optimizer.post_update_params()
+        if batch_size is not None:
+            train_steps = int(self._calculate_steps(batch_size, len(x)))
 
-            if not epoch % print_every:
-                print(f"Epoch: {epoch} | Loss: {loss:.2f} | Accuracy: {accuracy:.4f}")
 
-            if validation_data is not None and not epoch % validation_every:
-                # For better readability
-                X_val, y_val = validation_data
+        if early_stop and validation_data is None:
+            raise ValueError("Early stopping requires validation_data.")
 
-                # Perform the forward pass
-                output = self.forward(X_val, training=False)
+        # Initialize accuracy
+        self.accuracy.init(y)
 
-                # Calculate the loss
-                loss, _ = self.loss.calculate(output, y_val)
+        # Early stopping initialization
+        last_val_loss = None
+        strike = 0
 
-                # Get predictions and calculate an accuracy
-                predictions = self.output_layer_activation.prediction(
-                output)
+        # Training loop
+        for epoch in range(1, epochs + 1):
 
-                accuracy = self.accuracy.calculate(predictions, y_val)
-                # Print a summary
-                
-                if early_stop: 
+            self.loss.new_pass()
+            self.accuracy.new_pass()
 
-                    print(f'last loss: {last_val_loss:.3f}')
-                    threshold = loss * early_stop_precision
-                    early_stop_condition = loss + threshold > last_val_loss
-                    last_val_loss = loss
+            # --------------------------------
+            # TRAINING
+            # --------------------------------
 
-                    if early_stop_condition:
-                        strike += 1
-                    else :
-                        strike = 0
 
-                    if strike == early_stop_rate_update:
-                        print(f'early stop, ' +
-                        f'threshold: {threshold:.3f} |'
-                        f'loss: {loss:.3f} | ' + 
-                        f'acc: {accuracy:.3f}') 
-                        return
-                        
-                                        
-                print(f'validation, ' +
-                f'loss: {loss:.3f} | ' + 
-                f'acc: {accuracy:.3f}') 
+            for step in range(train_steps):
+
+                batch_x, batch_y = self._batching(
+                    batch_size, step, x, y
+                )
+
+                # Forward pass
+                output = self.forward(batch_x, training=True)
+
+                # Calculate loss
+                data_loss, regularization_loss = self.loss.calculate(
+                    output,
+                    batch_y,
+                    include_regularization=True
+                )
+
+                loss = data_loss + regularization_loss
+
+                # Predictions and accuracy
+                predictions = self.output_layer_activation.prediction(output)
+
+                self.accuracy.calculate(predictions, batch_y)
+
+                # Backward pass
+                self.backward(output, batch_y)
+
+                # Update parameters
+                self.optimizer.pre_update_params()
+
+                for layer in self.trainable_layers:
+                    self.optimizer.update_params(layer)
+
+                self.optimizer.post_update_params()
+
+            # --------------------------------
+            # TRAINING SUMMARY
+            # --------------------------------
+
+            epoch_data_loss, epoch_regularization_loss = (
+                self.loss.calculate_accumulated(
+                    include_regularization=True
+                )
+            )
+
+            epoch_loss = epoch_data_loss + epoch_regularization_loss
+            epoch_accuracy = self.accuracy.calculate_accumulated()
+
+            if epoch % print_every == 0:
+                print(
+                    f"Epoch: {epoch} | "
+                    f"Loss: {epoch_loss:.3f} | "
+                    f"Accuracy: {epoch_accuracy:.4f}"
+                )
+
+            # --------------------------------
+            # VALIDATION
+            # --------------------------------
+
+            if (
+                validation_data is not None
+                and epoch % validation_every == 0
+            ):
+
+                validation_loss, validation_accuracy = self.evaluate(*validation_data, batch_size=batch_size)
+
+
+                print(
+                    f"Validation | "
+                    f"Loss: {validation_loss:.3f} | "
+                    f"Accuracy: {validation_accuracy:.4f}"
+                )
+
+                # --------------------------------
+                # EARLY STOPPING
+                # --------------------------------
+
+                if early_stop:
+
+                    if last_val_loss is not None:
+
+                        threshold = (
+                            abs(last_val_loss) * early_stop_precision
+                        )
+
+                        # Check whether validation loss improved
+                        if validation_loss < last_val_loss - threshold:
+                            strike = 0
+                        else:
+                            strike += 1
+
+                        if strike >= early_stop_rate_update:
+
+                            print(
+                                f"Early stopping at epoch {epoch} | "
+                                f"Validation loss: {validation_loss:.3f}"
+                            )
+
+                            return
+                    last_val_loss = validation_loss
+
+    def save_parameters(self, path):
+
+        with open(path, 'wb') as f:
+            pickle.dump(self.get_parameters(), f)
+
+    def load_parameters(self, path):
+
+        with open(path, 'rb') as f:
+            self.set_parameters(pickle.load(f))
+
+    def save(self, path):
+        model = copy.deepcopy(self)
+        model.loss.new_pass()
+        model.accuracy.new_pass()
+        model.input_layer.__dict__.pop('output', None)
+        model.loss.__dict__.pop('dinputs', None)
+
+        for layer in model.layers:
+            for proprieties in ['inputs', 'output', 'dinputs','dweights', 'dbiases']:
+                layer.__dict__.pop(proprieties, None)
+
+        with open(path, 'wb') as f:
+            pickle.dump(model, f)
+
+    @staticmethod
+    def load(path):
+        with open(path, 'rb') as f:
+            model = pickle.load(f)
+        return model

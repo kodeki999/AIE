@@ -1,0 +1,8 @@
+individual,generation,num_layer,neu_layer,drop_out_,learningR,optimizer,batch_size,epoch,loss,accuracy
+0,8,3,128,0.6,0.01,<class 'netty.Optimizer_AdaGrad'>,16,100,0.39165107387388914,0.8773
+1,8,10,128,0.6,0.01,<class 'netty.Optimizer_AdaGrad'>,16,100,0.6500206841590578,0.7492
+2,8,3,128,0.6,0.01,<class 'netty.Optimizer_AdamW'>,16,100,1.9877199628613074,0.1994
+3,8,3,128,0.6,0.01,<class 'netty.Optimizer_AdaGrad'>,16,2500,0.47779116350199674,0.878
+4,8,10,128,0.6,0.01,<class 'netty.Optimizer_AdaGrad'>,16,100,0.6381551132172312,0.7618
+5,8,3,128,0.6,1e-05,<class 'netty.Optimizer_AdaGrad'>,16,100,2.061740358466727,0.1756
+6,8,3,128,0.1,0.01,<class 'netty.Optimizer_AdaGrad'>,16,100,0.4251282044849708,0.8804

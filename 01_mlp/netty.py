@@ -22,7 +22,13 @@ class Layer_Dense:
         self.inputs = inputs
         self.output = np.dot(inputs, self.weights) + self.biases
    
+    def get_parameters(self):
+        return self.weights, self.biases
 
+    def set_parameters(self, weights, biases):
+        self.weights, self.biases = weights, biases
+
+        
     def backward(self, dvalues):
         self.dweights = np.dot(self.inputs.T, dvalues)
         self.dbiases = np.sum(dvalues, axis=0, keepdims=True)
@@ -95,14 +101,36 @@ class Loss():
     def remember_trainable_layers(self, trainable_layers):
         self.trainable_layers = trainable_layers
     
-    def calculate(self, output, y):
+    def calculate(self, output, y, *, include_regularization = False):
         # Calculate sample losses
         sample_losses = self.forward(output, y)
         # Calculate mean loss
         data_loss = np.mean(sample_losses)
+
+        self.accumulated_sum += np.sum(sample_losses)
+        self.accumulated_count += len(sample_losses)
+
+        # If just data loss - return it
+        if not include_regularization:
+            return data_loss
+
+
         # Return the data and regularization losses
         return data_loss, self.regularization_loss()
 
+    # Calculates accumulated loss
+    def calculate_accumulated(self,*, include_regularization=False):
+        # Calculate mean loss
+        data_loss = self.accumulated_sum / self.accumulated_count
+        # If just data loss - return it
+        if not include_regularization:
+            return data_loss
+        # Return the data and regularization losses
+        return data_loss, self.regularization_loss()
+
+    def new_pass(self):
+        self.accumulated_sum = 0
+        self.accumulated_count = 0
     
     def regularization_loss(self):
     
@@ -169,7 +197,7 @@ class Loss_CategoricalCrossentropy(Loss):
 
         if len(y_true.shape) == 1:
             y_true = np.eye(labels)[y_true]
-
+        dvalues = np.where(dvalues == 0, 1e-7, dvalues)
         self.dinputs = -y_true / dvalues
         self.dinputs = self.dinputs / samples
 
@@ -554,10 +582,25 @@ class Accuracy:
         
         # Calculate an accuracy
         accuracy = np.mean(comparisons)
-        
+
+        self.accumulated_sum += np.sum(comparisons)
+        self.accumulated_count += len(comparisons)
+
+
         # Return accuracy
         return accuracy 
 
+    
+    
+    def calculate_accumulated(self,*, include_regularization=False):
+
+        accuracy = self.accumulated_sum / self.accumulated_count
+
+        return accuracy
+
+    def new_pass(self):
+        self.accumulated_sum = 0
+        self.accumulated_count = 0
 
 # Accuracy calculation for regression model
 class Accuracy_Regression(Accuracy):
