@@ -1,0 +1,110 @@
+GUIDA DI STUDIO – CLASSIFICAZIONE DI TESTI CON PYTORCH
+====================================================
+Riepilogo delle tecniche utilizzate, dei test eseguiti e degli approfondimenti consigliati.
+
+1. PREPARAZIONE E QUALITÀ DEI DATI
+---------------------------------
+[Applicata] Missing Data Handling: individuazione, conteggio e rimozione delle righe con NaN tramite isna() e dropna().
+[Applicata] Data Validation: controllo delle dimensioni di embedding, etichette e frasi; verifica della corrispondenza uno-a-uno e degli ID delle classi.
+[Applicata] Text Normalization: strip() e lower() per confrontare le frasi ignorando spazi esterni e maiuscole.
+[Applicata] Data Deduplication: rimozione dei duplicati prima della divisione dei dati, conservando allineati embedding, etichette e frasi.
+[Applicata] Data Leakage Detection: controllo dell'intersezione tra frasi di training e test. I duplicati condivisi sono passati da 4 frasi distinte a 0.
+[Da approfondire] Near-Duplicate Detection: identificare parafrasi o frasi quasi identiche, ad esempio mediante similarità coseno degli embedding.
+[Da approfondire] Label Consistency: controllare che frasi identiche non abbiano etichette discordanti prima di eliminare i duplicati.
+
+2. GESTIONE DELLO SBILANCIAMENTO DELLE CLASSI
+-------------------------------------------
+[Applicata] Class Distribution Analysis: torch.bincount(y) per contare i campioni per classe. La distribuzione inizialmente osservata era [1, 18, 258] in un dataset e [37, 37, 37] nell'altro.
+[Applicata] Stratified Train-Test Split: unione dei dataset e suddivisione 80/20 con train_test_split(..., stratify=y, random_state=42). Prima della deduplicazione: training [30, 44, 236], test [8, 11, 59]. La stratificazione conserva le proporzioni, non rende uguali le classi.
+[Applicata] Weighted Cross-Entropy Loss (cost-sensitive learning): pesi inversamente proporzionali alla frequenza delle classi, calcolati esclusivamente sul training set.
+    counts = torch.bincount(y_train).float()
+    weights = len(y_train) / (len(counts) * counts)
+    criterion = torch.nn.CrossEntropyLoss(weight=weights.to(device))
+  Con [30, 44, 236] i pesi erano circa [3.4444, 2.3485, 0.4379]. La classe 0 pesava circa 7.87 volte la classe 2. Verificare che non vi siano classi assenti prima di dividere per counts.
+  La loss pesata da sola non ha risolto il problema: in un run il modello ha iniziato a predire sempre la classe 1 invece della 2.
+[Applicata] Majority-Class Baseline: confronto con un classificatore che predice sempre la classe più frequente. Sul test da 78 campioni la baseline era 59/78 = 75.64%.
+[Applicata] Macro F1-score: metrica che dà pari importanza alle classi, indipendentemente dal numero di campioni.
+[Da approfondire] Balanced Accuracy: media del recall delle classi.
+[Non applicata] Random Oversampling / WeightedRandomSampler: aumentare la frequenza di campionamento delle classi minoritarie nel solo training.
+[Non applicata] Random Undersampling: ridurre i campioni delle classi maggioritarie; possibile perdita di informazioni.
+[Non applicata] Focal Loss: ridurre il contributo degli esempi facili, concentrandosi su quelli difficili.
+[Non applicata] Data Augmentation: generare ulteriori esempi di training, verificando che la classe resti corretta e che non si contamini il test.
+
+3. ARCHITETTURA, REGOLARIZZAZIONE E ADDESTRAMENTO
+------------------------------------------------
+[Discussa e sperimentata] Model Complexity: riduzione della rete da 5 layer e 128 neuroni a una configurazione proposta di 2 layer e 64 neuroni, più adatta a pochi campioni.
+[Discussa e sperimentata] Dropout: riduzione da 0.5 verso 0.2 e 0.1. Durante il training disattiva casualmente unità; durante la valutazione deve essere disabilitato con model.eval().
+[Discussa e sperimentata] Weight Decay / L2 Regularization: riduzione del parametro l2 da 0.8 verso 0.01 e 0.0001. AdamW usa weight decay disaccoppiato, non identico alla penalizzazione L2 classica.
+[Discussa] Learning Rate: confronto tra 0.0001 e 0.001; influenza la dimensione degli aggiornamenti dei pesi.
+[Discussa] AdamW Optimizer: ottimizzatore adattivo con weight decay disaccoppiato.
+[Discussa] Learning Rate Scheduling / StepLR: gamma=0.1 ogni 10 step riduce troppo rapidamente il learning rate su 600 epoche. Proposto gamma=0.5 ogni 100 epoche e, per diagnosticare i problemi, disattivazione temporanea dello scheduler.
+[Discussa] Batch Size: distinzione fra batch size nel DNA e quello effettivamente passato a train_loop (32 oppure 512 nel codice mostrato). Mantenere gli stessi iperparametri nei fold.
+[Discussa] Epochs: configurazioni da 600 e 200 epoche. Più epoche non garantiscono prestazioni migliori.
+[Verifica suggerita] Logits e CrossEntropyLoss: evitare Softmax o ReLU sull'ultimo layer prima della CrossEntropyLoss; etichette intere torch.long.
+[Verifica suggerita] Backpropagation: optimizer.zero_grad(), loss.backward(), optimizer.step() nell'ordine corretto.
+[Da approfondire] Early Stopping: arresto basato su un validation set interno, non sul test finale.
+
+4. TEST E METRICHE DI VALUTAZIONE
+--------------------------------
+[Applicata] Accuracy: quota di predizioni corrette. Può essere fuorviante su dataset sbilanciati.
+[Applicata] Training Loss / Test Loss: confronto dell'errore di training e valutazione. Per loss media non pesata, aggregare i batch in funzione del numero di campioni; con CrossEntropyLoss pesata, considerare invece la somma dei pesi dei target validi.
+[Applicata] Classification Report: sklearn.metrics.classification_report(), con precision, recall, F1-score e support per ogni classe.
+    Precision = TP / (TP + FP)
+    Recall = TP / (TP + FN)
+    F1 = 2 * Precision * Recall / (Precision + Recall)
+    Support = numero di campioni reali della classe.
+    Macro average = media non pesata delle metriche per classe.
+    Weighted average = media pesata in base al support.
+[Applicata] Confusion Matrix: righe = classi reali, colonne = classi predette; diagonale = classificazioni corrette. Salvataggio PNG tramite plt.savefig().
+[Applicata] Prediction Collapse Detection: riconoscimento del caso in cui tutte le predizioni appartengono alla stessa classe. Osservato prima per la classe 2, poi per la classe 1.
+[Applicata] Repeatability Test: due chiamate consecutive a evaluate() hanno dato risultati identici all'interno dello stesso run.
+[Applicata] Run-to-Run Variability: confronto tra addestramenti indipendenti, inizialmente con accuracy molto diverse (93.14% e 6.50%).
+[Applicata] Error Analysis: stampa delle frasi classificate erroneamente con etichetta reale e predetta.
+[Consigliata] Random Seed / Reproducibility: impostazione dei seed di Python, NumPy e PyTorch per confrontare esperimenti; ripetere poi con seed differenti per valutare la stabilità.
+
+5. VALIDAZIONE E GENERALIZZAZIONE
+---------------------------------
+[Applicata] Holdout Validation: suddivisione 80/20 del dataset deduplicato. Da 388 campioni iniziali si è arrivati a 137 frasi uniche: 109 training e 28 test.
+[Applicata] Stratified K-Fold Cross-Validation: 5 fold sul training set da 109 frasi; ogni fold usa circa l'80% per addestrare un modello nuovo e il restante 20% per valutarlo. I 28 esempi del test finale restano esclusi dai fold.
+  Accortezza fondamentale: ricreare modello, ottimizzatore e scheduler per ogni fold, con gli stessi iperparametri e pesi di classe ricalcolati sul training del fold, se utilizzati. Non caricare i pesi del modello già addestrato.
+[Applicata] Cross-Validation Statistics: media, deviazione standard, minimo e massimo dell'accuracy; media e deviazione standard del Macro F1.
+[Applicata] Final Holdout Test: valutazione sulle 28 frasi, matrice di confusione, classificazione per classe e analisi degli errori. Il modello finale dovrebbe essere addestrato sulle 109 frasi, non soltanto sui dati dell'ultimo fold.
+[Da approfondire] Independent External Test Set: raccogliere nuove frasi mai utilizzate per addestramento o scelta degli iperparametri. Il test da 28 frasi è già stato consultato più volte, quindi non è più una verifica completamente indipendente del processo di ottimizzazione.
+[Da approfondire] Grouped Cross-Validation / StratifiedGroupKFold: mantenere frasi simili o provenienti dalla stessa fonte nello stesso gruppo per limitare il leakage semantico.
+[Da approfondire] Nested Cross-Validation: separare la ricerca degli iperparametri dalla stima delle prestazioni.
+[Da approfondire] Baseline Models: confrontare la rete neurale con Logistic Regression e SVM sugli stessi embedding e fold.
+
+6. ACCORTEZZE IMPLEMENTATIVE PYTORCH
+-----------------------------------
+- model.train() durante l'addestramento e model.eval() durante la valutazione; torch.no_grad() per evitare il calcolo dei gradienti in inferenza.
+- CPU/GPU Device Management: modello, input, target e pesi della loss sullo stesso dispositivo. next(model.parameters()).device per rilevarlo.
+- Separare X_all/y_all, x/y di training e X_final/y_final; evitare sovrascritture accidentali durante la cross-validation.
+- Conservare le frasi originali allineate agli embedding e alle etichette.
+- Non ricaricare o suddividere nuovamente tutti i dati dentro train_model(X_train, y_train): utilizzare esclusivamente gli argomenti del fold.
+- Non invertire training e test: nel codice iniziale train_loop() riceveva xt/yt invece di x/y. Questo errore è stato individuato e corretto nella funzione proposta.
+- Salvare report e matrici di confusione con nomi distinti per evitare sovrascritture.
+
+7. RISULTATI OSSERVATI
+----------------------
+Primo test da 78 campioni: accuracy 75.64%, Macro F1 circa 0.29; tutte le predizioni in classe 2.
+Dopo introduzione della loss pesata: accuracy 14.10%, Macro F1 circa 0.08; tutte le predizioni in classe 1.
+Run successivo: 100% su 78 campioni, con 4 frasi duplicate condivise.
+Dopo deduplicazione: 100% su 28 campioni, zero duplicati esatti condivisi.
+Prima cross-validation riportata: accuracy media 83.46%, deviazione standard 4.72 punti percentuali; Macro F1 0.8339, deviazione standard 0.0517.
+Ultima cross-validation riportata: accuracy media 88.92%, deviazione standard 6.38 punti percentuali; minimo 80.95%, massimo 95.45%; Macro F1 0.8918, deviazione standard 0.0609.
+Ultimo test finale riportato: 28/28 classificazioni corrette, Macro F1 1.00, zero duplicati esatti condivisi.
+
+Limiti: i risultati sono quelli comunicati durante la conversazione, non verificati rieseguendo il codice. Il primo ciclo di cross-validation mostrato non conteneva il training per fold: i suoi risultati non costituiscono necessariamente una cross-validation valida e non sono direttamente confrontabili con quelli ottenuti dopo la correzione. La validità dell'ultimo risultato dipende dall'effettiva indipendenza dei modelli, dall'assenza di leakage e dalla corretta gestione del test finale. Con soli 28 campioni, il 100% non garantisce prestazioni analoghe su nuovi dati. Non è stato confermato quali iperparametri e quali opzioni di loss/scheduler fossero effettivamente attivi nell'ultimo run.
+
+8. ORDINE DI STUDIO CONSIGLIATO
+------------------------------
+1. Confusion Matrix, Precision, Recall, Macro F1, Balanced Accuracy.
+2. Class Imbalance, Majority-Class Baseline, Weighted Cross-Entropy.
+3. Stratified Train-Test Split, Data Leakage, Deduplication.
+4. Stratified K-Fold, Holdout Test, Grouped e Nested Cross-Validation.
+5. Overfitting, Underfitting, Dropout, Weight Decay, Early Stopping.
+6. AdamW, Learning Rate, StepLR, Batch Size e riproducibilità.
+7. WeightedRandomSampler, Focal Loss, Data Augmentation.
+8. Logistic Regression, SVM e confronto sistematico tra modelli.
+
+Documentazione da consultare: PyTorch (torch.nn, torch.optim, torch.utils.data), Scikit-learn (Model Selection, Metrics), Pandas (Missing Data).
