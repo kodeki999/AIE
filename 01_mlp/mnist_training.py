@@ -119,7 +119,6 @@ def mutation_one(dna):
 def train_individual(args):
     return nn(*args)
 
-
 def save_generation(results, generation, save_dir="generations"):
 
     save_dir = Path(save_dir)
@@ -148,9 +147,6 @@ def save_generation(results, generation, save_dir="generations"):
     print(f"Generation {generation} saved: {filename}")
 
     return df
-
-
-
 
 if __name__ == "__main__":
 

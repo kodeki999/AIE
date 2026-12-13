@@ -130,8 +130,8 @@ class NeuralNetwork(nn.Module):
         if batch_size is not None:
             train_steps = int(self._calculate_steps(batch_size, len(x)))
         
-        self.train()
         for epoch in range(1, epochs + 1):
+            self.train()
             print(f"Epoch {epoch}/{epochs}")
             for step in range(train_steps):
 
